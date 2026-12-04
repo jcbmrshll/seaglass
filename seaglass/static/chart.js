@@ -34,12 +34,14 @@ export function swatchStyle({ color, dashed = false }) {
 // `width` wide. `raw` (the unsmoothed points) is drawn faint under the line, and a
 // series' paths carry its `id` as data-id, so a page can pick them out. A dashed mark
 // shows `mark` (the step picked), and a click picks the nearest step with onPick(step).
-// Returns {el, setMark(step)}.
-export function lineChart(series, width, { log = false, mark = null, onPick = null } = {}) {
+// `log` makes the y axis logarithmic, `logX` the step axis; a log axis leaves out the
+// points at or below zero. Returns {el, setMark(step)}.
+export function lineChart(series, width, { log = false, logX = false, mark = null, onPick = null } = {}) {
   const W = Math.max(width, 200);
   const svg = h("svg", { class: "chart", viewBox: `0 0 ${W} ${H}`, width: W, height: H });
   const ok = (y) => y != null && Number.isFinite(y) && (!log || y > 0);
-  const all = series.flatMap((s) => [...s.points, ...(s.raw ?? [])]);
+  const okX = (x) => !logX || x > 0;
+  const all = series.flatMap((s) => [...s.points, ...(s.raw ?? [])]).filter((p) => okX(p[0]));
   const ys = all.map((p) => p[1]).filter(ok);
   if (!ys.length) return { el: svg, setMark() {} };
 
@@ -50,8 +52,9 @@ export function lineChart(series, width, { log = false, mark = null, onPick = nu
   const labelW = Math.max(...yt.map((t) => fmtTick(t).length)) * 5.5;
   const pad = { l: Math.max(28, labelW + 12), r: 10, t: 10, b: 18 };
   const f = log ? Math.log10 : (y) => y;
+  const g = logX ? Math.log10 : (x) => x;
   const y0 = f(yt[0]), y1 = f(yt[yt.length - 1]);
-  const sx = (x) => pad.l + (x1 === x0 ? 0.5 : (x - x0) / (x1 - x0)) * (W - pad.l - pad.r);
+  const sx = (x) => pad.l + (x1 === x0 ? 0.5 : (g(x) - g(x0)) / (g(x1) - g(x0))) * (W - pad.l - pad.r);
   const sy = (y) => pad.t + (1 - (f(y) - y0) / (y1 - y0)) * (H - pad.t - pad.b);
 
   for (const t of yt) {
@@ -61,13 +64,14 @@ export function lineChart(series, width, { log = false, mark = null, onPick = nu
     );
   }
   svg.append(h("line", { class: "axis", x1: pad.l, x2: W - pad.r, y1: H - pad.b, y2: H - pad.b }));
-  const xt = niceTicks(x0, x1, Math.max(2, Math.floor((W - pad.l - pad.r) / 80))).filter((t) => t >= x0 && t <= x1 && Number.isInteger(t));
+  const xt = (logX ? logTicks(x0, x1) : niceTicks(x0, x1, Math.max(2, Math.floor((W - pad.l - pad.r) / 80)))).filter((t) => t >= x0 && t <= x1 && Number.isInteger(t));
   for (const t of xt) svg.append(h("text", { class: "tick", x: sx(t), y: H - 5, "text-anchor": "middle", text: fmtTick(t) }));
 
   // a line, broken wherever a value is missing (a diverged loss, logged as null)
   const path = (points) => {
     let d = "", gap = true;
     for (const [x, y] of points) {
+      if (!okX(x)) continue;
       if (!ok(y)) {
         gap = true;
         continue;
@@ -104,9 +108,8 @@ export function lineChart(series, width, { log = false, mark = null, onPick = nu
   const nearest = (e) => {
     const r = svg.getBoundingClientRect();
     const px = ((e.clientX - r.left) / r.width) * W;
-    const target = x0 + ((px - pad.l) / (W - pad.l - pad.r)) * (x1 - x0);
     let best = steps[0];
-    for (const st of steps) if (Math.abs(st - target) < Math.abs(best - target)) best = st;
+    for (const st of steps) if (Math.abs(sx(st) - px) < Math.abs(sx(best) - px)) best = st;
     return best;
   };
   if (onPick) svg.addEventListener("click", (e) => onPick(nearest(e)));
